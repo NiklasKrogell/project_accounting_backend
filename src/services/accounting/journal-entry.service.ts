@@ -6,6 +6,7 @@ import { toCents } from '../../lib/money';
 import { buildVatLines, splitVat, type GeneratedVatLine, type VatBasis } from '../../lib/vat';
 import { companySettingsService } from '../company/company-settings.service';
 import { assertDateBookable, assertEntryEditable } from './fiscal-guard.service';
+import { storeFiles, type UploadFileInput } from '../files/stored-file.service';
 
 // A line as the caller enters it. Whether the amount is net of VAT or includes
 // it is the entry-level vatBasis; the stored net amount, the VAT amount and
@@ -376,6 +377,28 @@ async function deleteEntry(
 export const journalEntryService = {
   async create(companyId: string, userId: string, input: CreateJournalEntryInput) {
     return prisma.$transaction((tx) => createJournalEntryInTx(tx, companyId, userId, input));
+  },
+
+  // A new entry with its documents: the entry and all of its files are stored,
+  // or none of them. What can be checked cheaply is checked before the files
+  // are uploaded, so that they are not stored only to be refused; the rest is
+  // checked again in the transaction, as for any entry.
+  async createWithFiles(
+    companyId: string,
+    userId: string,
+    input: CreateJournalEntryInput,
+    files: Omit<UploadFileInput, 'journalEntryId'>[],
+  ) {
+    validateLinesBalance(input.lines, vatHandlingOf(input));
+    await assertDateBookable(companyId, normalizeToUtcDate(input.date), prisma);
+    return storeFiles(companyId, userId, files, async (tx, stored) => {
+      const entry = await createJournalEntryInTx(tx, companyId, userId, input);
+      await tx.storedFile.updateMany({
+        where: { companyId, id: { in: stored.map((f) => f.id) } },
+        data: { journalEntryId: entry.id },
+      });
+      return { entry, files: stored.map((f) => ({ ...f, journalEntryId: entry.id })) };
+    });
   },
 
   async list(companyId: string, filter: ListJournalEntriesFilter) {

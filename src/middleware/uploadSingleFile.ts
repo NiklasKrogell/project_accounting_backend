@@ -40,3 +40,52 @@ export const uploadSingleFile = singleFileParser(1024);
 // For a file sent together with a record as JSON in a text field of its own
 // (a new purchase invoice with its PDF).
 export const uploadSingleFileWithJson = singleFileParser(16 * 1024);
+
+// At most this many files are taken with one record (a journal entry's
+// documents). Every one of them is buffered in memory, up to
+// MAX_FILE_SIZE_BYTES each.
+export const MAX_FILES_PER_UPLOAD = 10;
+
+// Reads a multipart upload of up to MAX_FILES_PER_UPLOAD files (form field
+// "files", repeated) into req.files, with a record as JSON in a text field of
+// its own (a new journal entry: up to 100 lines, hence the 64 KB). A request
+// that is not multipart is passed on untouched. Put it after the auth and role
+// gates, like uploadSingleFile.
+export const uploadFilesWithJson: RequestHandler = (() => {
+  const parse = multer({
+    storage: multer.memoryStorage(),
+    defParamCharset: 'utf8',
+    limits: {
+      fileSize: MAX_FILE_SIZE_BYTES,
+      files: MAX_FILES_PER_UPLOAD,
+      fields: 10,
+      fieldSize: 64 * 1024,
+      parts: MAX_FILES_PER_UPLOAD + 10,
+    },
+  }).array('files', MAX_FILES_PER_UPLOAD);
+
+  return (req, res, next) => {
+    parse(req, res, (err: unknown) => {
+      if (!err) {
+        next();
+        return;
+      }
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        next(new AppError(413, `File is too large (the limit is ${MAX_FILE_SIZE_MB} MB)`));
+        return;
+      }
+      if (
+        err instanceof multer.MulterError &&
+        (err.code === 'LIMIT_FILE_COUNT' || (err.code === 'LIMIT_UNEXPECTED_FILE' && err.field === 'files'))
+      ) {
+        next(AppError.badRequest(`Too many files (at most ${MAX_FILES_PER_UPLOAD})`));
+        return;
+      }
+      next(
+        AppError.badRequest(
+          `Malformed upload: expected at most ${MAX_FILES_PER_UPLOAD} files in the form field "files"`,
+        ),
+      );
+    });
+  };
+})();

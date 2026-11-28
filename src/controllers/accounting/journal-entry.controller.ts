@@ -4,6 +4,8 @@ import type { JournalEntry, JournalEntryLine } from '../../generated/prisma/clie
 import { journalEntryService } from '../../services/accounting/journal-entry.service';
 import { formatDateOnly } from '../../lib/dateOnly';
 import { dateOnlySchema, idParamsSchema } from '../../lib/apiSchemas';
+import { AppError } from '../../lib/AppError';
+import { serializeFile } from '../files/stored-file.controller';
 
 const voucherTypeSchema = z.enum([
   'SALES',
@@ -87,6 +89,17 @@ function serializeEntry(entry: JournalEntry & { lines: JournalEntryLine[] }) {
   };
 }
 
+function entryFromForm(value: unknown): unknown {
+  if (typeof value !== 'string') {
+    throw AppError.badRequest('The entry is required, as JSON in the form field "entry"');
+  }
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw AppError.badRequest('The form field "entry" is not valid JSON');
+  }
+}
+
 export const journalEntryController = {
   async list(req: Request, res: Response) {
     const companyId = req.auth!.membership!.companyId;
@@ -95,11 +108,26 @@ export const journalEntryController = {
     res.json({ data: entries.map(serializeEntry), meta: { total, take: query.take, skip: query.skip } });
   },
 
+  // A new entry may come with its documents, as multipart: the files in the
+  // field "files" (repeated) and the same body as for JSON in the field
+  // "entry". The response then has the stored files too.
   async create(req: Request, res: Response) {
     const { membership, user } = req.auth!;
-    const input = createEntrySchema.parse(req.body);
-    const entry = await journalEntryService.create(membership!.companyId, user.id, input);
-    res.status(201).json({ data: serializeEntry(entry) });
+    if (!req.is('multipart/form-data')) {
+      const input = createEntrySchema.parse(req.body);
+      const entry = await journalEntryService.create(membership!.companyId, user.id, input);
+      res.status(201).json({ data: serializeEntry(entry) });
+      return;
+    }
+    const input = createEntrySchema.parse(entryFromForm(req.body?.entry));
+    const uploads = Array.isArray(req.files) ? req.files : [];
+    const { entry, files } = await journalEntryService.createWithFiles(
+      membership!.companyId,
+      user.id,
+      input,
+      uploads.map((f) => ({ content: f.buffer, originalName: f.originalname })),
+    );
+    res.status(201).json({ data: { ...serializeEntry(entry), files: files.map(serializeFile) } });
   },
 
   async get(req: Request, res: Response) {

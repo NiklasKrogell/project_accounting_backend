@@ -95,49 +95,74 @@ async function assertPurchaseInvoiceFileRemovable(
 }
 
 // Stores a file and records it, together with whatever rows `writeRows` adds
-// for it (a bank statement, for its PDF). The object is stored first and the
-// rows written second: if anything fails in between, what is left is an object
-// nothing points at, never a file that is listed but can't be downloaded. The
-// upload to storage stays outside the transaction, which would otherwise be
-// held open for as long as it takes.
+// for it (a bank statement, for its PDF). See storeFiles.
 export async function storeFile<T>(
   companyId: string,
   userId: string,
   input: UploadFileInput,
   writeRows: (tx: Prisma.TransactionClient, file: StoredFile) => Promise<T>,
 ): Promise<T> {
-  if (input.content.length === 0) throw AppError.badRequest('File is empty');
-  const mimeType = detectMimeType(input.content);
-  if (!mimeType) {
-    throw new AppError(415, 'Unsupported file type: a file must be a PDF or a JPEG, PNG or WebP image');
-  }
+  return storeFiles(companyId, userId, [input], (tx, files) => writeRows(tx, files[0]!));
+}
 
-  const id = randomUUID();
-  const storageKey = await objectStorage.put(companyId, id, input.content, mimeType);
+// Stores files and records them, together with whatever rows `writeRows` adds
+// for them (a journal entry, for its documents): all of them or none. Every
+// file is checked before anything is stored. The objects are stored first and
+// the rows written second: if anything fails in between, the objects stored so
+// far are deleted again, and what can be left (when that fails too) is an
+// object nothing points at, never a file that is listed but can't be
+// downloaded. The uploads to storage stay outside the transaction, which would
+// otherwise be held open for as long as they take.
+export async function storeFiles<T>(
+  companyId: string,
+  userId: string,
+  inputs: UploadFileInput[],
+  writeRows: (tx: Prisma.TransactionClient, files: StoredFile[]) => Promise<T>,
+): Promise<T> {
+  const checked = inputs.map((input) => {
+    if (input.content.length === 0) throw AppError.badRequest('File is empty');
+    const mimeType = detectMimeType(input.content);
+    if (!mimeType) {
+      throw new AppError(415, 'Unsupported file type: a file must be a PDF or a JPEG, PNG or WebP image');
+    }
+    return { input, mimeType, id: randomUUID() };
+  });
+
+  const storageKeys: string[] = [];
   try {
+    for (const { input, mimeType, id } of checked) {
+      storageKeys.push(await objectStorage.put(companyId, id, input.content, mimeType));
+    }
     return await prisma.$transaction(async (tx) => {
-      if (input.journalEntryId) {
-        await assertEntryFilesChangeable(tx, companyId, input.journalEntryId);
+      const files: StoredFile[] = [];
+      for (const [i, { input, mimeType, id }] of checked.entries()) {
+        if (input.journalEntryId) {
+          await assertEntryFilesChangeable(tx, companyId, input.journalEntryId);
+        }
+        files.push(
+          await tx.storedFile.create({
+            data: {
+              id,
+              companyId,
+              storageKey: storageKeys[i]!,
+              originalName: sanitizeFileName(input.originalName),
+              mimeType,
+              size: input.content.length,
+              sha256: createHash('sha256').update(input.content).digest('hex'),
+              uploadedById: userId,
+              journalEntryId: input.journalEntryId ?? null,
+            },
+          }),
+        );
       }
-      const file = await tx.storedFile.create({
-        data: {
-          id,
-          companyId,
-          storageKey,
-          originalName: sanitizeFileName(input.originalName),
-          mimeType,
-          size: input.content.length,
-          sha256: createHash('sha256').update(input.content).digest('hex'),
-          uploadedById: userId,
-          journalEntryId: input.journalEntryId ?? null,
-        },
-      });
-      return writeRows(tx, file);
+      return writeRows(tx, files);
     });
   } catch (err) {
-    await objectStorage.delete(companyId, storageKey).catch((cleanupErr: unknown) => {
-      console.error(`Could not remove the object of a failed upload (${storageKey}):`, cleanupErr);
-    });
+    for (const storageKey of storageKeys) {
+      await objectStorage.delete(companyId, storageKey).catch((cleanupErr: unknown) => {
+        console.error(`Could not remove the object of a failed upload (${storageKey}):`, cleanupErr);
+      });
+    }
     throw err;
   }
 }

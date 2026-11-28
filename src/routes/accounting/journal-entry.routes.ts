@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { journalEntryController } from '../../controllers/accounting/journal-entry.controller';
 import { roleAtLeast } from '../../middleware/requireRole';
+import { uploadFilesWithJson } from '../../middleware/uploadSingleFile';
 import { asyncHandler } from '../../lib/asyncHandler';
 
 // Mounted on the gated router (requireAuth + requireActiveSubscription).
@@ -9,7 +10,15 @@ import { asyncHandler } from '../../lib/asyncHandler';
 export const journalEntryRoutes = Router();
 
 journalEntryRoutes.get('/', roleAtLeast('VIEWER'), asyncHandler(journalEntryController.list));
-journalEntryRoutes.post('/', roleAtLeast('LEDGER'), asyncHandler(journalEntryController.create));
+// A new entry may come with its files, as multipart (see the controller's
+// create); the role gate comes before the upload is read, and a JSON body goes
+// past the parser untouched.
+journalEntryRoutes.post(
+  '/',
+  roleAtLeast('LEDGER'),
+  uploadFilesWithJson,
+  asyncHandler(journalEntryController.create),
+);
 journalEntryRoutes.get('/:id', roleAtLeast('VIEWER'), asyncHandler(journalEntryController.get));
 journalEntryRoutes.put('/:id', roleAtLeast('LEDGER'), asyncHandler(journalEntryController.update));
 journalEntryRoutes.delete('/:id', roleAtLeast('LEDGER'), asyncHandler(journalEntryController.remove));

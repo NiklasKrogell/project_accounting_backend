@@ -6,6 +6,7 @@ import { parseDateOnly } from '../../src/lib/dateOnly';
 import { fiscalYearService } from '../../src/services/accounting/fiscal-year.service';
 import { accountingPeriodService } from '../../src/services/accounting/accounting-period.service';
 import { addMember, createAccount, createCostCenter, createTestContext } from './helpers';
+import { listObjectKeys, resetTestBucket } from './testStorage';
 
 const app = createApp();
 
@@ -870,5 +871,106 @@ describe('GET /api/journal-entries', () => {
       expect(entry.date >= '2025-01-01' && entry.date <= '2025-01-31').toBe(true);
     }
     expect(res.body.meta.total).toBe(res.body.data.length);
+  });
+});
+
+// Runs against the S3Mock of docker-compose.yml, like files.test.ts.
+describe('POST /api/journal-entries with files', () => {
+  const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'latin1');
+  const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+
+  beforeAll(async () => {
+    await resetTestBucket();
+  });
+
+  function postWithFiles(
+    body: unknown,
+    files: { content: Buffer; name: string }[],
+    asCookie = cookie,
+  ) {
+    let req = request(app)
+      .post('/api/journal-entries')
+      .set('Cookie', asCookie)
+      .field('entry', typeof body === 'string' ? body : JSON.stringify(body));
+    for (const f of files) req = req.attach('files', f.content, { filename: f.name });
+    return req;
+  }
+
+  const snapshot = async () => ({
+    objects: await listObjectKeys(`companies/${companyId}/`),
+    files: await prisma.storedFile.count({ where: { companyId } }),
+    entries: await prisma.journalEntry.count({ where: { companyId } }),
+  });
+
+  it('creates an entry with several files linked to it', async () => {
+    const res = await postWithFiles(entryBody(), [
+      { content: PDF, name: 'kuitti.pdf' },
+      { content: PNG, name: 'päivä.png' },
+    ]);
+    expect(res.status).toBe(201);
+    const { id, files } = res.body.data;
+    expect(files).toHaveLength(2);
+    expect(files.map((f: { originalName: string }) => f.originalName)).toEqual(['kuitti.pdf', 'päivä.png']);
+    expect(files.map((f: { mimeType: string }) => f.mimeType)).toEqual(['application/pdf', 'image/png']);
+    for (const f of files) expect(f.journalEntryId).toBe(id);
+
+    const listed = await request(app)
+      .get(`/api/files?journalEntryId=${id}`)
+      .set('Cookie', cookie);
+    expect(listed.body.data).toHaveLength(2);
+    const keys = await listObjectKeys(`companies/${companyId}/`);
+    for (const f of files) expect(keys).toContain(`companies/${companyId}/${f.id}`);
+  });
+
+  it('takes the entry as multipart without files, too', async () => {
+    const res = await postWithFiles(entryBody(), []);
+    expect(res.status).toBe(201);
+    expect(res.body.data.files).toEqual([]);
+  });
+
+  it('stores nothing when the entry or one of its files is refused', async () => {
+    const before = await snapshot();
+    const viewer = await addMember(companyId, 'VIEWER');
+    const foreign = await createTestContext('ADMIN');
+    const foreignAccount = await createAccount(foreign.company.id, 'Vieras');
+    const pdf = { content: PDF, name: 'kuitti.pdf' };
+
+    const badJson = await postWithFiles('{"voucherType":', [pdf]);
+    expect(badJson.status).toBe(400);
+    expect(badJson.body.error.message).toBe('The form field "entry" is not valid JSON');
+    const noEntry = await request(app)
+      .post('/api/journal-entries')
+      .set('Cookie', cookie)
+      .attach('files', PDF, { filename: 'kuitti.pdf' });
+    expect(noEntry.status).toBe(400);
+    // Unbalanced, and in the closed February: refused before the upload.
+    const unbalanced = entryBody({
+      lines: [
+        { accountId: bankAccountId, amount: 10, type: 'debit', vatRate: 0 },
+        { accountId: salesAccountId, amount: 9, type: 'credit', vatRate: 0 },
+      ],
+    });
+    expect((await postWithFiles(unbalanced, [pdf])).status).toBe(400);
+    expect((await postWithFiles(entryBody({ date: '2025-02-10' }), [pdf])).status).toBe(409);
+    // Another company's account: refused in the transaction, after the upload.
+    const foreignLines = entryBody({
+      lines: [
+        { accountId: bankAccountId, amount: 10, type: 'debit', vatRate: 0 },
+        { accountId: foreignAccount.id, amount: 10, type: 'credit', vatRate: 0 },
+      ],
+    });
+    expect((await postWithFiles(foreignLines, [pdf, pdf])).status).toBe(400);
+    // One file of the wrong type spoils the lot.
+    expect(
+      (await postWithFiles(entryBody(), [pdf, { content: Buffer.from('ei pdf'), name: 'x.txt' }]))
+        .status,
+    ).toBe(415);
+    const eleven = Array.from({ length: 11 }, () => pdf);
+    const tooMany = await postWithFiles(entryBody(), eleven);
+    expect(tooMany.status).toBe(400);
+    expect(tooMany.body.error.message).toBe('Too many files (at most 10)');
+    expect((await postWithFiles(entryBody(), [pdf], viewer.cookie)).status).toBe(403);
+
+    expect(await snapshot()).toEqual(before);
   });
 });
