@@ -846,6 +846,21 @@ describe('DELETE /api/journal-entries/:id', () => {
   });
 });
 
+describe('GET /api/journal-entries/:id', () => {
+  it('returns the entry with its lines and no invoice', async () => {
+    const created = await request(app).post('/api/journal-entries').set('Cookie', cookie).send(entryBody());
+    expect(created.status).toBe(201);
+    const res = await request(app).get(`/api/journal-entries/${created.body.data.id}`).set('Cookie', cookie);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      id: created.body.data.id,
+      purchaseInvoiceId: null,
+      salesInvoiceId: null,
+    });
+    expect(res.body.data.lines.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
 describe('GET /api/journal-entries', () => {
   it('is company-scoped: another company cannot read the entry', async () => {
     const created = await request(app)

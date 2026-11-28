@@ -684,6 +684,8 @@ describe('approving a purchase invoice', () => {
     expect((await deleteInvoice(invoice.id)).status).toBe(409);
 
     const entry = (await getEntry(invoice.journalEntryId!)).body.data;
+    // Read on its own, the entry says whose it is.
+    expect(entry).toMatchObject({ purchaseInvoiceId: invoice.id, salesInvoiceId: null });
     const put = await request(app)
       .put(`/api/journal-entries/${entry.id}`)
       .set('Cookie', cookie)

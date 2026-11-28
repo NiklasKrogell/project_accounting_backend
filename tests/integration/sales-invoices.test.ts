@@ -457,6 +457,8 @@ describe('sending a sales invoice', () => {
   it("can't have its entry changed or deleted through the journal", async () => {
     const invoice = await sent();
     const entry = (await getEntry(invoice.journalEntryId!)).body.data;
+    // Read on its own, the entry says whose it is.
+    expect(entry).toMatchObject({ salesInvoiceId: invoice.id, purchaseInvoiceId: null });
     const put = await request(app)
       .put(`/api/journal-entries/${entry.id}`)
       .set('Cookie', cookie)

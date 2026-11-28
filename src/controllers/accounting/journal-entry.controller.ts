@@ -133,8 +133,16 @@ export const journalEntryController = {
   async get(req: Request, res: Response) {
     const companyId = req.auth!.membership!.companyId;
     const { id } = idParamsSchema.parse(req.params);
-    const entry = await journalEntryService.getById(companyId, id);
-    res.json({ data: serializeEntry(entry) });
+    const { purchaseInvoice, salesInvoice, ...entry } = await journalEntryService.getById(companyId, id);
+    // Read on its own, an entry says which invoice it was booked from, if any:
+    // it can't be changed or deleted here then (409).
+    res.json({
+      data: {
+        ...serializeEntry(entry),
+        purchaseInvoiceId: purchaseInvoice?.id ?? null,
+        salesInvoiceId: salesInvoice?.id ?? null,
+      },
+    });
   },
 
   async update(req: Request, res: Response) {

@@ -426,10 +426,16 @@ export const journalEntryService = {
     return { entries, total };
   },
 
+  // With the invoice the entry was booked from, if any: such an entry is
+  // changed only through its invoice (assertNotInvoiceEntry).
   async getById(companyId: string, entryId: string) {
     const entry = await prisma.journalEntry.findFirst({
       where: { id: entryId, companyId },
-      include: withLines,
+      include: {
+        ...withLines,
+        purchaseInvoice: { select: { id: true } },
+        salesInvoice: { select: { id: true } },
+      },
     });
     if (!entry) throw AppError.notFound('Journal entry not found');
     return entry;
