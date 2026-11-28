@@ -7,6 +7,7 @@ import { buildVatLines, splitVat, type GeneratedVatLine, type VatBasis } from '.
 import { companySettingsService } from '../company/company-settings.service';
 import { assertDateBookable, assertEntryEditable } from './fiscal-guard.service';
 import { storeFiles, type UploadFileInput } from '../files/stored-file.service';
+import { objectStorage } from '../../lib/objectStorage';
 
 // A line as the caller enters it. Whether the amount is net of VAT or includes
 // it is the entry-level vatBasis; the stored net amount, the VAT amount and
@@ -349,6 +350,44 @@ export async function createJournalEntryInTx(
   return entry;
 }
 
+// Changes an entry in the caller's transaction. Full replace: lines are
+// swapped wholesale, which keeps the API simple and avoids per-line diffing.
+// The VAT rows go with them and are generated anew. The caller checks the
+// balance first (validateLinesBalance).
+async function updateJournalEntryInTx(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  entryId: string,
+  input: UpdateJournalEntryInput,
+) {
+  const vat = vatHandlingOf(input);
+  const newDate = normalizeToUtcDate(input.date);
+  const entry = await findEntry(tx, companyId, entryId);
+  assertNotInvoiceEntry(entry);
+  await assertEntryEditable(companyId, entry.date, tx);
+  if (newDate.getTime() !== normalizeToUtcDate(entry.date).getTime()) {
+    await assertDateBookable(companyId, newDate, tx);
+  }
+  await assertAccountsInCompany(tx, companyId, [
+    input.accountId,
+    ...input.lines.map((l) => l.accountId),
+  ]);
+  await assertCostCentersInCompany(tx, companyId, input.lines);
+  await assertVatAllowed(tx, companyId, input.lines);
+  const lines = await buildStoredLines(tx, companyId, input.lines, vat);
+  await tx.journalEntryLine.deleteMany({ where: { journalEntryId: entry.id } });
+  return tx.journalEntry.update({
+    where: { id: entry.id },
+    data: {
+      date: newDate,
+      description: input.description,
+      accountId: input.accountId,
+      lines: { create: lines },
+    },
+    include: withLines,
+  });
+}
+
 // Deletes an entry in the caller's transaction, while its date may still be
 // changed. The purchase invoice service uses this to take back the entry of an
 // invoice it reopens, having first cleared the invoice's link to it.
@@ -441,38 +480,56 @@ export const journalEntryService = {
     return entry;
   },
 
-  // Full replace: lines are swapped wholesale, which keeps the API simple and
-  // avoids per-line diffing. The VAT rows go with them and are generated anew.
+  // Full replace of the entry's details and lines (updateJournalEntryInTx).
   async update(companyId: string, entryId: string, input: UpdateJournalEntryInput) {
-    const vat = vatHandlingOf(input);
-    validateLinesBalance(input.lines, vat);
-    const newDate = normalizeToUtcDate(input.date);
+    validateLinesBalance(input.lines, vatHandlingOf(input));
+    return prisma.$transaction((tx) => updateJournalEntryInTx(tx, companyId, entryId, input));
+  },
 
-    return prisma.$transaction(async (tx) => {
-      const entry = await findEntry(tx, companyId, entryId);
-      assertNotInvoiceEntry(entry);
-      await assertEntryEditable(companyId, entry.date, tx);
-      if (newDate.getTime() !== normalizeToUtcDate(entry.date).getTime()) {
-        await assertDateBookable(companyId, newDate, tx);
-      }
-      await assertAccountsInCompany(tx, companyId, [
-        input.accountId,
-        ...input.lines.map((l) => l.accountId),
-      ]);
-      await assertCostCentersInCompany(tx, companyId, input.lines);
-      await assertVatAllowed(tx, companyId, input.lines);
-      const lines = await buildStoredLines(tx, companyId, input.lines, vat);
-      await tx.journalEntryLine.deleteMany({ where: { journalEntryId: entry.id } });
-      return tx.journalEntry.update({
-        where: { id: entry.id },
-        data: {
-          date: newDate,
-          description: input.description,
-          accountId: input.accountId,
-          lines: { create: lines },
-        },
-        include: withLines,
+  // A change of an entry together with its documents: files added and files
+  // removed (which must be the entry's own, 404 otherwise). All of it is
+  // stored, or none. What can be checked cheaply (the balance, the entry
+  // itself and whether it may be changed) is checked before the new files are
+  // uploaded; all of it is checked again in the transaction. The removed
+  // files' objects are deleted as the transaction's last step, as for any
+  // file: a storage failure rolls the change back. (Of several, those deleted
+  // before the failure stay deleted, and their rows then answer 404.)
+  async updateWithFiles(
+    companyId: string,
+    userId: string,
+    entryId: string,
+    input: UpdateJournalEntryInput,
+    files: Omit<UploadFileInput, 'journalEntryId'>[],
+    removeFileIds: string[],
+  ) {
+    validateLinesBalance(input.lines, vatHandlingOf(input));
+    const current = await findEntry(prisma, companyId, entryId);
+    assertNotInvoiceEntry(current);
+    await assertEntryEditable(companyId, current.date, prisma);
+
+    const toRemove = [...new Set(removeFileIds)];
+    return storeFiles(companyId, userId, files, async (tx, stored) => {
+      const entry = await updateJournalEntryInTx(tx, companyId, entryId, input);
+      const removed = await tx.storedFile.findMany({
+        where: { id: { in: toRemove }, companyId, journalEntryId: entry.id },
+        select: { id: true, storageKey: true },
       });
+      if (removed.length !== toRemove.length) throw AppError.notFound('File not found');
+      if (stored.length > 0) {
+        await tx.storedFile.updateMany({
+          where: { companyId, id: { in: stored.map((f) => f.id) } },
+          data: { journalEntryId: entry.id },
+        });
+      }
+      if (removed.length > 0) {
+        await tx.storedFile.deleteMany({ where: { companyId, id: { in: toRemove } } });
+      }
+      const entryFiles = await tx.storedFile.findMany({
+        where: { companyId, journalEntryId: entry.id },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      });
+      for (const file of removed) await objectStorage.delete(companyId, file.storageKey);
+      return { entry, files: entryFiles };
     });
   },
 

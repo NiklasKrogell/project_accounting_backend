@@ -48,11 +48,17 @@ const createEntrySchema = z.object({
   lines: z.array(lineSchema).min(2).max(100),
 });
 
-const updateEntrySchema = createEntrySchema.omit({
-  voucherType: true,
-  bankStatementId: true,
-  bankStatementLineId: true,
-});
+const updateEntrySchema = createEntrySchema
+  .omit({
+    voucherType: true,
+    bankStatementId: true,
+    bankStatementLineId: true,
+  })
+  .extend({
+    // Documents of the entry to delete with the change; they must be the
+    // entry's own.
+    removeFileIds: z.array(z.string().uuid()).max(100).default([]),
+  });
 
 const listQuerySchema = z.object({
   from: dateOnlySchema.optional(),
@@ -145,12 +151,31 @@ export const journalEntryController = {
     });
   },
 
+  // Like create: the change may come with files to add, as multipart, and
+  // name files to remove (removeFileIds). The response then has the entry's
+  // files as they are after the change.
   async update(req: Request, res: Response) {
     const companyId = req.auth!.membership!.companyId;
     const { id } = idParamsSchema.parse(req.params);
-    const input = updateEntrySchema.parse(req.body);
-    const entry = await journalEntryService.update(companyId, id, input);
-    res.json({ data: serializeEntry(entry) });
+    const multipart = Boolean(req.is('multipart/form-data'));
+    const { removeFileIds, ...input } = updateEntrySchema.parse(
+      multipart ? entryFromForm(req.body?.entry) : req.body,
+    );
+    const uploads = Array.isArray(req.files) ? req.files : [];
+    if (!multipart && removeFileIds.length === 0) {
+      const entry = await journalEntryService.update(companyId, id, input);
+      res.json({ data: serializeEntry(entry) });
+      return;
+    }
+    const { entry, files } = await journalEntryService.updateWithFiles(
+      companyId,
+      req.auth!.user.id,
+      id,
+      input,
+      uploads.map((f) => ({ content: f.buffer, originalName: f.originalname })),
+      removeFileIds,
+    );
+    res.json({ data: { ...serializeEntry(entry), files: files.map(serializeFile) } });
   },
 
   async remove(req: Request, res: Response) {

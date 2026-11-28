@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/app';
 import { prisma } from '../../src/lib/prisma';
+import { objectStorage } from '../../src/lib/objectStorage';
 import { parseDateOnly } from '../../src/lib/dateOnly';
 import { fiscalYearService } from '../../src/services/accounting/fiscal-year.service';
 import { accountingPeriodService } from '../../src/services/accounting/accounting-period.service';
@@ -986,6 +987,150 @@ describe('POST /api/journal-entries with files', () => {
     expect(tooMany.body.error.message).toBe('Too many files (at most 10)');
     expect((await postWithFiles(entryBody(), [pdf], viewer.cookie)).status).toBe(403);
 
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
+// Runs against the S3Mock of docker-compose.yml, like files.test.ts.
+describe('PUT /api/journal-entries/:id with files', () => {
+  const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'latin1');
+  const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const pdf = { content: PDF, name: 'kuitti.pdf' };
+
+  const updateBody = (overrides: Record<string, unknown> = {}) => {
+    const { voucherType: _v, ...body } = entryBody(overrides);
+    return body;
+  };
+
+  async function entryWithFiles(names: string[]) {
+    let req = request(app)
+      .post('/api/journal-entries')
+      .set('Cookie', cookie)
+      .field('entry', JSON.stringify(entryBody()));
+    for (const name of names) req = req.attach('files', PDF, { filename: name });
+    const res = await req;
+    expect(res.status).toBe(201);
+    return res.body.data as { id: string; files: { id: string; originalName: string }[] };
+  }
+
+  function putWithFiles(
+    id: string,
+    body: unknown,
+    files: { content: Buffer; name: string }[] = [],
+    asCookie = cookie,
+  ) {
+    let req = request(app)
+      .put(`/api/journal-entries/${id}`)
+      .set('Cookie', asCookie)
+      .field('entry', typeof body === 'string' ? body : JSON.stringify(body));
+    for (const f of files) req = req.attach('files', f.content, { filename: f.name });
+    return req;
+  }
+
+  const snapshot = async () => ({
+    objects: (await listObjectKeys(`companies/${companyId}/`)).sort(),
+    files: await prisma.storedFile.findMany({
+      where: { companyId },
+      select: { id: true, journalEntryId: true },
+      orderBy: { id: 'asc' },
+    }),
+  });
+
+  it('adds and removes files together with the change', async () => {
+    const entry = await entryWithFiles(['eka.pdf', 'toka.pdf']);
+    const [first, second] = entry.files;
+
+    const res = await putWithFiles(
+      entry.id,
+      updateBody({ description: 'Muutettu', removeFileIds: [first!.id] }),
+      [{ content: PNG, name: 'kuva.png' }],
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.data.description).toBe('Muutettu');
+    expect(res.body.data.files.map((f: { originalName: string }) => f.originalName)).toEqual([
+      'toka.pdf',
+      'kuva.png',
+    ]);
+
+    const keys = await listObjectKeys(`companies/${companyId}/`);
+    expect(keys).not.toContain(`companies/${companyId}/${first!.id}`);
+    expect(keys).toContain(`companies/${companyId}/${second!.id}`);
+    expect(await prisma.storedFile.findUnique({ where: { id: first!.id } })).toBeNull();
+  });
+
+  it('removes files with a JSON request too', async () => {
+    const entry = await entryWithFiles(['eka.pdf']);
+    const res = await request(app)
+      .put(`/api/journal-entries/${entry.id}`)
+      .set('Cookie', cookie)
+      .send(updateBody({ removeFileIds: [entry.files[0]!.id] }));
+    expect(res.status).toBe(200);
+    expect(res.body.data.files).toEqual([]);
+  });
+
+  it('answers a plain JSON change without files as before', async () => {
+    const entry = await entryWithFiles(['eka.pdf']);
+    const res = await request(app)
+      .put(`/api/journal-entries/${entry.id}`)
+      .set('Cookie', cookie)
+      .send(updateBody({ description: 'Vain selite' }));
+    expect(res.status).toBe(200);
+    expect(res.body.data.files).toBeUndefined();
+    expect(await prisma.storedFile.count({ where: { journalEntryId: entry.id } })).toBe(1);
+  });
+
+  it('changes nothing when the change or one of its files is refused', async () => {
+    const entry = await entryWithFiles(['eka.pdf']);
+    const other = await entryWithFiles(['muu.pdf']);
+    const viewer = await addMember(companyId, 'VIEWER');
+    const unlinked = await request(app)
+      .post('/api/files')
+      .set('Cookie', cookie)
+      .attach('file', PDF, { filename: 'irrallinen.pdf' });
+    expect(unlinked.status).toBe(201);
+    const before = await snapshot();
+    const keep = entry.files[0]!.id;
+
+    // Another entry's file, an unlinked one and an unknown id: 404.
+    for (const removeId of [other.files[0]!.id, unlinked.body.data.id, '00000000-0000-4000-8000-000000000000']) {
+      const res = await putWithFiles(entry.id, updateBody({ removeFileIds: [keep, removeId] }), [pdf]);
+      expect(res.status).toBe(404);
+      expect(res.body.error.message).toBe('File not found');
+    }
+    // Unbalanced, or moved into the closed February.
+    const unbalanced = updateBody({
+      removeFileIds: [keep],
+      lines: [
+        { accountId: bankAccountId, amount: 10, type: 'debit', vatRate: 0 },
+        { accountId: salesAccountId, amount: 9, type: 'credit', vatRate: 0 },
+      ],
+    });
+    expect((await putWithFiles(entry.id, unbalanced, [pdf])).status).toBe(400);
+    expect(
+      (await putWithFiles(entry.id, updateBody({ date: '2025-02-10', removeFileIds: [keep] }), [pdf])).status,
+    ).toBe(409);
+    expect(
+      (await putWithFiles(entry.id, updateBody(), [pdf, { content: Buffer.from('ei pdf'), name: 'x.txt' }]))
+        .status,
+    ).toBe(415);
+    expect((await putWithFiles(entry.id, updateBody(), [pdf], viewer.cookie)).status).toBe(403);
+    expect((await putWithFiles(entry.id, '{"date":', [pdf])).status).toBe(400);
+
+    expect(await snapshot()).toEqual(before);
+    const stillThere = await request(app).get(`/api/journal-entries/${entry.id}`).set('Cookie', cookie);
+    expect(stillThere.body.data.description).toBe('Myyntilasku');
+  });
+
+  it('keeps the files when deleting an object fails', async () => {
+    const entry = await entryWithFiles(['eka.pdf']);
+    const before = await snapshot();
+    const spy = vi.spyOn(objectStorage, 'delete').mockRejectedValueOnce(new Error('storage down'));
+    try {
+      const res = await putWithFiles(entry.id, updateBody({ removeFileIds: [entry.files[0]!.id] }));
+      expect(res.status).toBe(500);
+    } finally {
+      spy.mockRestore();
+    }
     expect(await snapshot()).toEqual(before);
   });
 });

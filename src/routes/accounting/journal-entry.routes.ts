@@ -10,7 +10,7 @@ import { asyncHandler } from '../../lib/asyncHandler';
 export const journalEntryRoutes = Router();
 
 journalEntryRoutes.get('/', roleAtLeast('VIEWER'), asyncHandler(journalEntryController.list));
-// A new entry may come with its files, as multipart (see the controller's
+// A new entry, or a change of one, may come with files, as multipart (see the controller's
 // create); the role gate comes before the upload is read, and a JSON body goes
 // past the parser untouched.
 journalEntryRoutes.post(
@@ -20,5 +20,10 @@ journalEntryRoutes.post(
   asyncHandler(journalEntryController.create),
 );
 journalEntryRoutes.get('/:id', roleAtLeast('VIEWER'), asyncHandler(journalEntryController.get));
-journalEntryRoutes.put('/:id', roleAtLeast('LEDGER'), asyncHandler(journalEntryController.update));
+journalEntryRoutes.put(
+  '/:id',
+  roleAtLeast('LEDGER'),
+  uploadFilesWithJson,
+  asyncHandler(journalEntryController.update),
+);
 journalEntryRoutes.delete('/:id', roleAtLeast('LEDGER'), asyncHandler(journalEntryController.remove));
