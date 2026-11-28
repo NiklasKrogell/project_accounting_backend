@@ -14,6 +14,10 @@ const tradePayablesAccountSchema = z.object({
   tradePayablesAccountId: z.string().uuid().nullable(),
 });
 
+const tradeReceivablesAccountSchema = z.object({
+  tradeReceivablesAccountId: z.string().uuid().nullable(),
+});
+
 export const chartOfAccountsController = {
   async initialize(req: Request, res: Response) {
     const companyId = req.auth!.membership!.companyId;
@@ -41,5 +45,16 @@ export const chartOfAccountsController = {
     const companyId = req.auth!.membership!.companyId;
     const input = tradePayablesAccountSchema.parse(req.body);
     res.json({ data: await chartOfAccountsService.setTradePayablesAccount(companyId, input) });
+  },
+
+  async getTradeReceivablesAccount(req: Request, res: Response) {
+    const companyId = req.auth!.membership!.companyId;
+    res.json({ data: await chartOfAccountsService.getTradeReceivablesAccount(companyId) });
+  },
+
+  async setTradeReceivablesAccount(req: Request, res: Response) {
+    const companyId = req.auth!.membership!.companyId;
+    const input = tradeReceivablesAccountSchema.parse(req.body);
+    res.json({ data: await chartOfAccountsService.setTradeReceivablesAccount(companyId, input) });
   },
 };

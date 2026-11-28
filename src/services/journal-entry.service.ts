@@ -163,7 +163,8 @@ async function assertLineBookable(
 
 // A company that is not VAT-registered books no VAT at all, so none of its
 // lines may carry a VAT rate — with automatic VAT off as well, where the rate
-// would only describe the line. Nor may the rows of its purchase invoices.
+// would only describe the line. Nor may the rows of its purchase or sales
+// invoices.
 export async function assertVatAllowed(
   tx: Prisma.TransactionClient,
   companyId: string,
@@ -260,24 +261,37 @@ async function allocateVoucherNumber(
 async function findEntry(tx: Prisma.TransactionClient, companyId: string, entryId: string) {
   const entry = await tx.journalEntry.findFirst({
     where: { id: entryId, companyId },
-    include: { purchaseInvoice: { select: { id: true } } },
+    include: {
+      purchaseInvoice: { select: { id: true } },
+      salesInvoice: { select: { id: true } },
+    },
   });
   if (!entry) throw AppError.notFound('Journal entry not found');
   return entry;
 }
 
-// The entry of an approved purchase invoice is the invoice's: changing it here
-// would set the books and the invoice apart, so it changes only through the
-// invoice (see purchase-invoice.service.ts).
-function assertNotPurchaseInvoiceEntry(entry: { purchaseInvoice: { id: string } | null }): void {
+// The entry of an approved purchase invoice or a sent sales invoice is the
+// invoice's: changing it here would set the books and the invoice apart. A
+// purchase invoice's changes only through the invoice (see
+// purchase-invoice.service.ts); a sales invoice's not at all, since a sent
+// invoice is corrected with a credit note (see sales-invoice.service.ts).
+function assertNotInvoiceEntry(entry: {
+  purchaseInvoice: { id: string } | null;
+  salesInvoice: { id: string } | null;
+}): void {
   if (entry.purchaseInvoice) {
     throw AppError.conflict('The entry is booked from a purchase invoice; change the invoice instead');
+  }
+  if (entry.salesInvoice) {
+    throw AppError.conflict(
+      'The entry is booked from a sales invoice; correct it with a credit note instead',
+    );
   }
 }
 
 // Creates an entry in the caller's transaction, so that whatever books it (an
-// approved purchase invoice) is written in the same one. The fiscal guard runs
-// in that transaction too, as its contract requires.
+// approved purchase invoice, a sent sales invoice) is written in the same one.
+// The fiscal guard runs in that transaction too, as its contract requires.
 export async function createJournalEntryInTx(
   tx: Prisma.TransactionClient,
   companyId: string,
@@ -407,7 +421,7 @@ export const journalEntryService = {
 
     return prisma.$transaction(async (tx) => {
       const entry = await findEntry(tx, companyId, entryId);
-      assertNotPurchaseInvoiceEntry(entry);
+      assertNotInvoiceEntry(entry);
       await assertEntryEditable(companyId, entry.date, tx);
       if (newDate.getTime() !== normalizeToUtcDate(entry.date).getTime()) {
         await assertDateBookable(companyId, newDate, tx);
@@ -436,7 +450,7 @@ export const journalEntryService = {
   async remove(companyId: string, entryId: string): Promise<void> {
     await prisma.$transaction(async (tx) => {
       const entry = await findEntry(tx, companyId, entryId);
-      assertNotPurchaseInvoiceEntry(entry);
+      assertNotInvoiceEntry(entry);
       await deleteEntry(tx, companyId, entry);
     });
   },

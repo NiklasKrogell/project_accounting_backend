@@ -216,6 +216,11 @@ model ChartOfAccounts {
   // asettaa sen tilille 2700. Restrict kuten ALV-tileillä.
   tradePayablesAccountId String?
   tradePayablesAccount   Account? @relation("TradePayablesAccount", fields: [tradePayablesAccountId], references: [id], onDelete: Restrict)
+  // Myyntisaamistili, jolle lähetetyn myyntilaskun kokonaissumma kirjataan
+  // (ks. src/lib/salesInvoice.ts). Null kunnes asetettu; oletustilikartta
+  // asettaa sen tilille 1700. Restrict kuten ALV-tileillä.
+  tradeReceivablesAccountId String?
+  tradeReceivablesAccount   Account? @relation("TradeReceivablesAccount", fields: [tradeReceivablesAccountId], references: [id], onDelete: Restrict)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -277,10 +282,13 @@ model Account {
   vatReceivableFor ChartOfAccounts[] @relation("VatReceivableAccount")
   vatPayableFor    ChartOfAccounts[] @relation("VatPayableAccount")
   tradePayablesFor ChartOfAccounts[] @relation("TradePayablesAccount")
+  tradeReceivablesFor ChartOfAccounts[] @relation("TradeReceivablesAccount")
 
   // Ostolaskujen rivit ja toimittajat, joiden oletustili tämä on.
   purchaseInvoiceLines PurchaseInvoiceLine[]
   supplierDefaults     Supplier[]
+  // Myyntilaskujen rivit.
+  salesInvoiceLines    SalesInvoiceLine[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -303,8 +311,14 @@ model BankAccount {
     // tarjota uusiin valintoihin. Pankkitilejä ei poisteta, ne poistetaan
     // käytöstä ja voidaan ottaa takaisin käyttöön.
     isActive  Boolean   @default(true)
+    // BIC myyntilaskuille kopioitavaksi; valinnainen.
+    bic       String?
 
     statements BankStatement[]
+    // Myyntilaskut, jotka maksetaan tälle tilille, ja myynnin asetukset,
+    // joissa tämä on oletustili.
+    salesInvoices         SalesInvoice[]
+    salesSettingsDefaults SalesSettings[]
 
     createdAt DateTime @default(now())
     updatedAt DateTime @updatedAt
@@ -413,6 +427,9 @@ model JournalEntry {
   // Ostolasku, jonka ostokirjaus tämä on, jos sellainen on. Sellaista
   // kirjausta muutetaan vain laskun kautta.
   purchaseInvoice   PurchaseInvoice?
+  // Myynti- tai hyvityslasku, jonka kirjaus tämä on, jos sellainen on.
+  // Sellaista kirjausta ei muuteta lainkaan.
+  salesInvoice      SalesInvoice?
 
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -479,6 +496,7 @@ model CostCenter {
   company   Company            @relation(fields: [companyId], references: [id])
   lines     JournalEntryLine[]
   purchaseInvoiceLines PurchaseInvoiceLine[]
+  salesInvoiceLines    SalesInvoiceLine[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

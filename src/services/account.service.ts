@@ -81,9 +81,9 @@ export const accountService = {
   },
 
   // An account that has ever been used (booked directly, referenced by a line
-  // or a purchase invoice row, or backing a bank account) must not be deleted,
-  // or history would dangle. Nor may one the chart names as a VAT or trade
-  // payables account, used yet or not. A supplier's default account is only a
+  // or a purchase or sales invoice row, or backing a bank account) must not be
+  // deleted, or history would dangle. Nor may one the chart names as a VAT,
+  // trade payables or trade receivables account, used yet or not. A supplier's default account is only a
   // prefill and is cleared with it (SetNull).
   async remove(companyId: string, id: string): Promise<void> {
     const account = await prisma.account.findFirst({
@@ -97,7 +97,9 @@ export const accountService = {
             vatReceivableFor: true,
             vatPayableFor: true,
             tradePayablesFor: true,
+            tradeReceivablesFor: true,
             purchaseInvoiceLines: true,
+            salesInvoiceLines: true,
           },
         },
       },
@@ -110,13 +112,18 @@ export const accountService = {
       vatReceivableFor,
       vatPayableFor,
       tradePayablesFor,
+      tradeReceivablesFor,
       purchaseInvoiceLines,
+      salesInvoiceLines,
     } = account._count;
     if (journalEntries + lines > 0) {
       throw AppError.conflict('Account is used by journal entries and cannot be deleted');
     }
     if (purchaseInvoiceLines > 0) {
       throw AppError.conflict('Account is used by purchase invoices and cannot be deleted');
+    }
+    if (salesInvoiceLines > 0) {
+      throw AppError.conflict('Account is used by sales invoices and cannot be deleted');
     }
     if (bankAccounts > 0) {
       throw AppError.conflict('Account is linked to a bank account and cannot be deleted');
@@ -126,6 +133,11 @@ export const accountService = {
     }
     if (tradePayablesFor > 0) {
       throw AppError.conflict('Account is set as the trade payables account and cannot be deleted');
+    }
+    if (tradeReceivablesFor > 0) {
+      throw AppError.conflict(
+        'Account is set as the trade receivables account and cannot be deleted',
+      );
     }
     await prisma.account.delete({ where: { id } });
   },

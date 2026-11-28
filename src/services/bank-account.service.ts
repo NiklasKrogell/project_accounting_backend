@@ -4,11 +4,13 @@ import { AppError } from '../lib/AppError';
 export interface BankAccountInput {
   name: string;
   iban: string; // already normalized by the controller
+  bic: string | null; // likewise
   accountId: string;
 }
 
-export interface BankAccountUpdateInput extends BankAccountInput {
-  // Left as it is when omitted.
+export interface BankAccountUpdateInput extends Omit<BankAccountInput, 'bic'> {
+  // Both left as they are when omitted.
+  bic?: string | null | undefined;
   isActive?: boolean | undefined;
 }
 
@@ -19,7 +21,13 @@ export const bankAccountService = {
     await assertIbanAvailable(companyId, input.iban);
     await assertCashAndBankAccount(companyId, input.accountId);
     return prisma.bankAccount.create({
-      data: { companyId, name: input.name, iban: input.iban, accountId: input.accountId },
+      data: {
+        companyId,
+        name: input.name,
+        iban: input.iban,
+        bic: input.bic,
+        accountId: input.accountId,
+      },
       include: { account: true },
     });
   },
@@ -59,6 +67,7 @@ export const bankAccountService = {
         name: input.name,
         iban: input.iban,
         accountId: input.accountId,
+        ...(input.bic !== undefined ? { bic: input.bic } : {}),
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       },
       include: { account: true },

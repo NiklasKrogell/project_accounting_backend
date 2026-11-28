@@ -4,6 +4,7 @@ import { AppError } from '../lib/AppError';
 import {
   DEFAULT_CHART_OF_ACCOUNTS,
   DEFAULT_TRADE_PAYABLES_ACCOUNT_NUMBER,
+  DEFAULT_TRADE_RECEIVABLES_ACCOUNT_NUMBER,
   DEFAULT_VAT_PAYABLE_ACCOUNT_NUMBER,
   DEFAULT_VAT_RECEIVABLE_ACCOUNT_NUMBER,
 } from '../lib/defaultChartOfAccounts';
@@ -23,6 +24,14 @@ export interface TradePayablesAccount {
 }
 
 const tradePayablesColumns = { tradePayablesAccountId: true } as const;
+
+// The account sent sales invoices debit their gross total to (see
+// lib/salesInvoice.ts); null until set.
+export interface TradeReceivablesAccount {
+  tradeReceivablesAccountId: string | null;
+}
+
+const tradeReceivablesColumns = { tradeReceivablesAccountId: true } as const;
 
 // Every company has exactly one ChartOfAccounts row (created alongside the
 // company); AccountGroup/Account rows reference it via chartOfAccountsId.
@@ -81,6 +90,7 @@ export const chartOfAccountsService = {
               DEFAULT_VAT_RECEIVABLE_ACCOUNT_NUMBER,
               DEFAULT_VAT_PAYABLE_ACCOUNT_NUMBER,
               DEFAULT_TRADE_PAYABLES_ACCOUNT_NUMBER,
+              DEFAULT_TRADE_RECEIVABLES_ACCOUNT_NUMBER,
             ],
           },
         },
@@ -92,6 +102,7 @@ export const chartOfAccountsService = {
           vatReceivableAccountId: idOf(DEFAULT_VAT_RECEIVABLE_ACCOUNT_NUMBER),
           vatPayableAccountId: idOf(DEFAULT_VAT_PAYABLE_ACCOUNT_NUMBER),
           tradePayablesAccountId: idOf(DEFAULT_TRADE_PAYABLES_ACCOUNT_NUMBER),
+          tradeReceivablesAccountId: idOf(DEFAULT_TRADE_RECEIVABLES_ACCOUNT_NUMBER),
         },
       });
 
@@ -163,6 +174,37 @@ export const chartOfAccountsService = {
         where: { id: chartOfAccountsId },
         data: input,
         select: tradePayablesColumns,
+      });
+    });
+  },
+
+  async getTradeReceivablesAccount(companyId: string): Promise<TradeReceivablesAccount> {
+    const chart = await prisma.chartOfAccounts.findUnique({
+      where: { companyId },
+      select: tradeReceivablesColumns,
+    });
+    if (!chart) throw AppError.notFound('Chart of accounts not found for this company');
+    return chart;
+  },
+
+  // Null clears it, after which sales invoices can't be sent until one is set
+  // again.
+  async setTradeReceivablesAccount(
+    companyId: string,
+    input: TradeReceivablesAccount,
+  ): Promise<TradeReceivablesAccount> {
+    return prisma.$transaction(async (tx) => {
+      if (input.tradeReceivablesAccountId) {
+        const found = await tx.account.count({
+          where: { id: input.tradeReceivablesAccountId, companyId },
+        });
+        if (found === 0) throw AppError.badRequest('Account does not exist in this company');
+      }
+      const chartOfAccountsId = await getChartOfAccountsId(companyId, tx);
+      return tx.chartOfAccounts.update({
+        where: { id: chartOfAccountsId },
+        data: input,
+        select: tradeReceivablesColumns,
       });
     });
   },

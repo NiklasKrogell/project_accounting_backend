@@ -32,6 +32,9 @@ model User {
   purchaseInvoicesApproved PurchaseInvoice[] @relation("PurchaseInvoicesApproved")
   purchaseInvoicesRejected PurchaseInvoice[] @relation("PurchaseInvoicesRejected")
   purchaseInvoicesPaid     PurchaseInvoice[] @relation("PurchaseInvoicesPaid")
+  salesInvoicesCreated     SalesInvoice[]    @relation("SalesInvoicesCreated")
+  salesInvoicesIssued      SalesInvoice[]    @relation("SalesInvoicesIssued")
+  salesInvoicesPaid        SalesInvoice[]    @relation("SalesInvoicesPaid")
 }
 
 // Personal preferences. Keyed by the user alone, so they follow the user into

@@ -1,0 +1,210 @@
+// Myynti: asiakkaat, myyntilaskut ja hyvityslaskut sekä myynnin asetukset
+// (ks. src/services/customer.service.ts, src/services/sales-invoice.service.ts
+// ja src/services/sales-settings.service.ts).
+
+// Asiakas, jolle yritys laskuttaa. Laskulle kopioidaan asiakkaan tiedot
+// lähetettäessä (SalesInvoice.buyer*), joten asiakkaan muokkaaminen ei muuta
+// jo lähetettyjä laskuja.
+model Customer {
+  id         String  @id @default(uuid())
+  companyId  String
+  company    Company @relation(fields: [companyId], references: [id])
+  name       String
+  // Y-tunnus, kun maa on FI (muoto ja tarkiste tarkistetaan, ks.
+  // src/lib/businessId.ts); muuten vapaata tekstiä. Uniikki yrityksen sisällä,
+  // kun annettu.
+  businessId String?
+  // ALV-numero (esim. FI12345678), välilyönnit poistettuna ja isoin kirjaimin.
+  vatNumber  String?
+
+  email         String?
+  phone         String?
+  streetAddress String?
+  postalCode    String?
+  city          String?
+  // ISO 3166-1 alpha-2 -maakoodi.
+  country       String  @default("FI")
+
+  // Verkkolaskuosoite ja välittäjätunnus myöhempää verkkolaskutusta varten.
+  eInvoiceAddress  String?
+  eInvoiceOperator String?
+  // Asiakkaan maksuehto päivinä; null = myynnin asetusten oletus. Pelkkä
+  // uuden laskun esitäyttö.
+  paymentTermDays  Int?
+
+  invoices SalesInvoice[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([companyId, businessId])
+  @@index([companyId, name])
+}
+
+enum SalesInvoiceKind {
+  INVOICE // Myyntilasku
+  CREDIT_NOTE // Hyvityslasku, joka hyvittää yhden lähetetyn laskun
+}
+
+enum SalesInvoiceStatus {
+  DRAFT // Luonnos: muokattavissa, ei numeroa eikä kirjausta
+  SENT // Lähetetty: numero annettu ja myyntikirjaus (SALES) tehty
+  PAID // Lähetetty ja merkitty maksetuksi (pelkkä merkintä)
+  CREDITED // Hyvitetty kokonaan hyvityslaskuilla
+}
+
+// Syy nollaverokannalle, kun yritys on arvonlisäverovelvollinen.
+enum SalesVatReason {
+  REVERSE_CHARGE_FI // Käännetty verovelvollisuus Suomessa (rakentamispalvelut ym.)
+  EU_GOODS // Yhteisömyynti: tavarat toiseen EU-maahan
+  EU_SERVICES // Palvelut toiseen EU-maahan (käännetty verovelvollisuus)
+  EXPORT // Vienti EU:n ulkopuolelle
+  EXEMPT // Verosta vapautettu myynti
+}
+
+// Myynti- tai hyvityslasku. Luonnoksella ei ole numeroa eikä kirjausta;
+// lähettäminen antaa numeron sarjasta (SalesSettings.nextInvoiceNumber),
+// kopioi ostajan ja myyjän tiedot ja tekee myyntikirjauksen (ks.
+// src/lib/salesInvoice.ts). Lähetettyä laskua ei muuteta: se korjataan
+// hyvityslaskulla.
+model SalesInvoice {
+  id         String           @id @default(uuid())
+  companyId  String
+  company    Company          @relation(fields: [companyId], references: [id])
+  kind       SalesInvoiceKind @default(INVOICE)
+  customerId String
+  customer   Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  // Hyvityslaskun hyvittämä lasku; asetettu täsmälleen hyvityslaskuilla.
+  creditedInvoiceId String?
+  creditedInvoice   SalesInvoice?  @relation("CreditNotes", fields: [creditedInvoiceId], references: [id], onDelete: Restrict)
+  creditNotes       SalesInvoice[] @relation("CreditNotes")
+
+  // Juokseva numero yrityksen sisällä, yhteinen laskuille ja hyvityslaskuille.
+  // Null täsmälleen luonnoksilla, joten sarjaan ei jää aukkoja.
+  invoiceNumber    Int?
+  // Suomalainen viitenumero laskun numerosta (ks. src/lib/paymentReference.ts);
+  // vain lähetetyillä laskuilla, ei hyvityslaskuilla.
+  paymentReference String?
+
+  // Pelkkiä päiviä (ks. src/lib/dateOnly.ts). Myyntikirjaus tehdään
+  // laskun päivälle; eräpäivä on laskun päivä + maksuehto.
+  invoiceDate  DateTime  @db.Date
+  deliveryDate DateTime? @db.Date
+  dueDate      DateTime  @db.Date
+
+  paymentTermDays     Int
+  penaltyInterestRate Float
+
+  // Asiakkaan viite tai tilausnumero.
+  buyerReference String?
+  description    String  @default("")
+
+  // Pankkitili, jolle lasku maksetaan; pakollinen laskua lähetettäessä.
+  // IBAN ja BIC kopioidaan laskulle lähetettäessä.
+  bankAccountId String?
+  bankAccount   BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+  iban          String?
+  bic           String?
+
+  // Ostajan tiedot sellaisina kuin ne olivat lähetettäessä; null luonnoksilla.
+  buyerName          String?
+  buyerBusinessId    String?
+  buyerVatNumber     String?
+  buyerStreetAddress String?
+  buyerPostalCode    String?
+  buyerCity          String?
+  buyerCountry       String?
+
+  // Myyjän (yrityksen) tiedot sellaisina kuin ne olivat lähetettäessä.
+  sellerName          String?
+  sellerBusinessId    String?
+  sellerVatNumber     String?
+  sellerStreetAddress String?
+  sellerPostalCode    String?
+  sellerCity          String?
+  sellerCountry       String?
+
+  // Rivien verollinen yhteissumma, laskettu riveistä joka tallennuksella.
+  // Laskulista lajittelee ja hakee sen mukaan.
+  totalAmount Float
+
+  status SalesInvoiceStatus @default(DRAFT)
+  lines  SalesInvoiceLine[]
+
+  // Myyntikirjaus, asetettu tiloissa SENT, PAID ja CREDITED. Restrict:
+  // kirjausta ei poisteta laskun alta.
+  journalEntryId String?       @unique
+  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  createdById String
+  createdBy   User      @relation("SalesInvoicesCreated", fields: [createdById], references: [id])
+  issuedById  String?
+  issuedBy    User?     @relation("SalesInvoicesIssued", fields: [issuedById], references: [id])
+  issuedAt    DateTime?
+  paidById    String?
+  paidBy      User?     @relation("SalesInvoicesPaid", fields: [paidById], references: [id])
+  paidAt      DateTime?
+  paymentDate DateTime? @db.Date
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([companyId, invoiceNumber])
+  @@index([companyId, invoiceDate])
+  @@index([companyId, status, dueDate])
+  @@index([customerId])
+  @@index([creditedInvoiceId])
+  @@index([bankAccountId])
+}
+
+// Myyntilaskun rivi: määrä × yksikköhinta, alennus ja ALV. Veroton summa ja
+// sen vero lasketaan palvelimella (ks. src/lib/salesInvoice.ts) ja
+// tallennetaan kuten kirjausrivillä.
+model SalesInvoiceLine {
+  id              String          @id @default(uuid())
+  companyId       String
+  company         Company         @relation(fields: [companyId], references: [id])
+  // Cascade: rivit ovat laskun tietoa.
+  salesInvoiceId  String
+  salesInvoice    SalesInvoice    @relation(fields: [salesInvoiceId], references: [id], onDelete: Cascade)
+  position        Int
+  description     String          @default("")
+  quantity        Float
+  // Yksikkö vapaana tekstinä (kpl, h, kk ...).
+  unit            String          @default("")
+  // Veroton yksikköhinta.
+  unitPrice       Float
+  discountPercent Float           @default(0)
+  vatRate         Float
+  // Nollaverokannan syy; ks. SalesVatReason.
+  vatReason       SalesVatReason?
+  // Myyntitili, jolle rivi kirjataan.
+  accountId       String
+  account         Account         @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  costCenterId    String?
+  costCenter      CostCenter?     @relation(fields: [costCenterId], references: [id], onDelete: Restrict)
+  // Rivin veroton summa ja sen vero, kuten JournalEntryLine.
+  amount          Float
+  vatAmount       Float
+
+  @@index([salesInvoiceId, position])
+  @@index([accountId])
+  @@index([costCenterId])
+}
+
+// Myynnin asetukset. Rivi luodaan laiskasti kuten CompanySettings: rivin
+// puuttuminen tarkoittaa oletuksia. nextInvoiceNumber on samalla laskujen
+// numerosarjan laskuri: lähettäminen kasvattaa sitä rivilukon alla.
+model SalesSettings {
+  companyId              String       @id
+  company                Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  defaultPaymentTermDays Int          @default(14)
+  penaltyInterestRate    Float        @default(11.5)
+  // SetNull: oletus on pelkkä esitäyttö.
+  defaultBankAccountId   String?
+  defaultBankAccount     BankAccount? @relation(fields: [defaultBankAccountId], references: [id], onDelete: SetNull)
+  nextInvoiceNumber      Int          @default(1000)
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+}

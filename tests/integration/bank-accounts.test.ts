@@ -24,6 +24,7 @@ const IBAN = {
   ee: 'EE382200221020145685',
   lt: 'LT121000011101001000',
   be: 'BE68539007547034',
+  at: 'AT611904300234573201',
 };
 
 let cookie: string;
@@ -72,6 +73,18 @@ describe('bank accounts', () => {
       accountId: other.id,
       isActive: true,
     });
+  });
+
+  it('keeps a BIC, which an update leaves as it is unless one is given', async () => {
+    const created = await create({ name: 'BIC-tili', iban: IBAN.at, bic: 'hab aee2x', accountId });
+    expect(created.status).toBe(201);
+    expect(created.body.data.bic).toBe('HABAEE2X');
+    const { id } = created.body.data;
+    const kept = await update(id, { name: 'BIC-tili', iban: IBAN.at, accountId });
+    expect(kept.body.data.bic).toBe('HABAEE2X');
+    const cleared = await update(id, { name: 'BIC-tili', iban: IBAN.at, accountId, bic: null });
+    expect(cleared.body.data.bic).toBeNull();
+    expect((await create({ name: 'Huono', iban: IBAN.at, bic: 'X', accountId })).status).toBe(400);
   });
 
   it('takes a bank account out of use and back, and never creates one out of use', async () => {

@@ -69,8 +69,17 @@ const supplierBodySchema = z
     }
   });
 
+// Without take the whole list is returned, which is what the UI's supplier
+// picker asks for; the suppliers page asks a page at a time.
 const listQuerySchema = z.object({
-  search: z.string().trim().min(1).max(100).optional(),
+  search: z
+    .string()
+    .trim()
+    .max(100)
+    .optional()
+    .transform((v) => v || undefined),
+  take: z.coerce.number().int().min(1).max(500).optional(),
+  skip: z.coerce.number().int().min(0).default(0),
 });
 
 export function serializeSupplier(supplier: SupplierWithDefaultAccount) {
@@ -99,8 +108,11 @@ export const supplierController = {
   async list(req: Request, res: Response) {
     const companyId = req.auth!.membership!.companyId;
     const query = listQuerySchema.parse(req.query);
-    const suppliers = await supplierService.list(companyId, query);
-    res.json({ data: suppliers.map(serializeSupplier) });
+    const { suppliers, total } = await supplierService.list(companyId, query);
+    res.json({
+      data: suppliers.map(serializeSupplier),
+      meta: { total, take: query.take ?? null, skip: query.skip },
+    });
   },
 
   async create(req: Request, res: Response) {
@@ -114,7 +126,7 @@ export const supplierController = {
     const companyId = req.auth!.membership!.companyId;
     const { id } = idParamsSchema.parse(req.params);
     const supplier = await supplierService.getById(companyId, id);
-    res.json({ data: serializeSupplier(supplier) });
+    res.json({ data: { ...serializeSupplier(supplier), invoiceCount: supplier._count.invoices } });
   },
 
   async update(req: Request, res: Response) {

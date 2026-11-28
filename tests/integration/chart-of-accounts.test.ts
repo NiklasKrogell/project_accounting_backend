@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/app';
 import { prisma } from '../../src/lib/prisma';
@@ -470,6 +470,58 @@ describe('trade payables account', () => {
     await write(null);
     const freed = await request(app).delete(`/api/accounts/${payables.id}`).set('Cookie', cookie);
     expect(freed.status).toBe(204);
+  });
+});
+
+describe('trade receivables account', () => {
+  // A company of its own: the rest of the file seeds the shared one's chart.
+  let own: Awaited<ReturnType<typeof createTestContext>>;
+  beforeAll(async () => {
+    own = await createTestContext('ADMIN');
+  });
+
+  const read = (as = own.cookie) =>
+    request(app).get('/api/chart-of-accounts/trade-receivables-account').set('Cookie', as);
+  const write = (tradeReceivablesAccountId: string | null, as = own.cookie) =>
+    request(app)
+      .put('/api/chart-of-accounts/trade-receivables-account')
+      .set('Cookie', as)
+      .send({ tradeReceivablesAccountId });
+
+  it('is unset until the default chart is seeded, which sets it to 1700', async () => {
+    expect((await read()).body.data).toEqual({ tradeReceivablesAccountId: null });
+    await request(app).post('/api/chart-of-accounts/initialize').set('Cookie', own.cookie);
+    const res = await read();
+    const account = await prisma.account.findUniqueOrThrow({
+      where: { id: res.body.data.tradeReceivablesAccountId },
+    });
+    expect(account.number).toBe('1700');
+  });
+
+  it("can be set and cleared, and refuses another company's account", async () => {
+    const receivables = await createAccount(own.company.id, 'Myyntisaamiset');
+    expect((await write(receivables.id)).body.data).toEqual({
+      tradeReceivablesAccountId: receivables.id,
+    });
+    expect((await write(null)).body.data).toEqual({ tradeReceivablesAccountId: null });
+    const foreign = await createAccount(companyId, 'Vieras tili');
+    expect((await write(foreign.id)).status).toBe(400);
+  });
+
+  it('lets a VIEWER read but not change it', async () => {
+    const viewer = await addMember(own.company.id, 'VIEWER');
+    expect((await read(viewer.cookie)).status).toBe(200);
+    expect((await write(null, viewer.cookie)).status).toBe(403);
+  });
+
+  it('blocks deleting the account while it is set', async () => {
+    const receivables = await createAccount(own.company.id, 'Myyntisaamiset');
+    await write(receivables.id);
+    const del = () =>
+      request(app).delete(`/api/accounts/${receivables.id}`).set('Cookie', own.cookie);
+    expect((await del()).status).toBe(409);
+    await write(null);
+    expect((await del()).status).toBe(204);
   });
 });
 

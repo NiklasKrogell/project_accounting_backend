@@ -31,6 +31,10 @@ model Company {
   suppliers            Supplier[]
   purchaseInvoices     PurchaseInvoice[]
   purchaseInvoiceLines PurchaseInvoiceLine[]
+  customers            Customer[]
+  salesInvoices        SalesInvoice[]
+  salesInvoiceLines    SalesInvoiceLine[]
+  salesSettings        SalesSettings?
 }
 
 // Settings of the company's books. Keyed by the company alone, so they apply to

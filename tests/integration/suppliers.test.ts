@@ -119,6 +119,61 @@ describe('suppliers CRUD', () => {
       .query({ search: '2617416' })
       .set('Cookie', ctx.cookie);
     expect(byId.body.data.map((s: { name: string }) => s.name)).toEqual(['Bravo Oy']);
+    // Without take, the whole list.
+    expect(all.body.meta).toEqual({ total: 3, take: null, skip: 0 });
+  });
+
+  it('searches the VAT number, email, phone and city too', async () => {
+    const ctx = await createTestContext('ADMIN');
+    await create(
+      {
+        name: 'Yhteys Oy',
+        businessId: '0112038-9',
+        vatNumber: 'FI01120389',
+        email: 'laskut@yhteys.example',
+        phone: '+358 40 765 4321',
+        city: 'Tampere',
+      },
+      ctx.cookie,
+    );
+    await create({ name: 'Muu Oy', city: 'Oulu' }, ctx.cookie);
+
+    const names = async (search: string) => {
+      const res = await request(app).get('/api/suppliers').query({ search }).set('Cookie', ctx.cookie);
+      expect(res.status).toBe(200);
+      return res.body.data.map((s: { name: string }) => s.name);
+    };
+    expect(await names('fi0112')).toEqual(['Yhteys Oy']);
+    expect(await names('YHTEYS.example')).toEqual(['Yhteys Oy']);
+    expect(await names('765 4321')).toEqual(['Yhteys Oy']);
+    expect(await names('tampere')).toEqual(['Yhteys Oy']);
+    // A blank search is no search.
+    expect(await names('  ')).toEqual(['Muu Oy', 'Yhteys Oy']);
+  });
+
+  it('pages the list with take and skip', async () => {
+    const ctx = await createTestContext('ADMIN');
+    for (const name of ['A Oy', 'B Oy', 'C Oy', 'D Oy', 'E Oy']) await create({ name }, ctx.cookie);
+
+    const page = await request(app)
+      .get('/api/suppliers')
+      .query({ take: 2, skip: 2 })
+      .set('Cookie', ctx.cookie);
+    expect(page.status).toBe(200);
+    expect(page.body.data.map((s: { name: string }) => s.name)).toEqual(['C Oy', 'D Oy']);
+    expect(page.body.meta).toEqual({ total: 5, take: 2, skip: 2 });
+
+    const searched = await request(app)
+      .get('/api/suppliers')
+      .query({ search: 'oy', take: 1 })
+      .set('Cookie', ctx.cookie);
+    expect(searched.body.meta.total).toBe(5);
+    expect(searched.body.data).toHaveLength(1);
+
+    for (const query of [{ take: 0 }, { take: 501 }, { skip: -1 }, { take: 'x' }]) {
+      const bad = await request(app).get('/api/suppliers').query(query).set('Cookie', ctx.cookie);
+      expect(bad.status).toBe(400);
+    }
   });
 });
 
@@ -212,8 +267,14 @@ describe('supplier rules', () => {
         createdById: userId,
       },
     });
+    expect((await get(supplier.id)).body.data.invoiceCount).toBe(1);
     const res = await request(app).delete(`/api/suppliers/${supplier.id}`).set('Cookie', cookie);
     expect(res.status).toBe(409);
+  });
+
+  it('reads a supplier without invoices with an invoice count of 0', async () => {
+    const supplier = await createSupplier(companyId, 'Uusi Oy');
+    expect((await get(supplier.id)).body.data.invoiceCount).toBe(0);
   });
 
   it("404s on another company's supplier", async () => {

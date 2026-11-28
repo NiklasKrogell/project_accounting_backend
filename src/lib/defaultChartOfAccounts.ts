@@ -39,6 +39,11 @@ export const DEFAULT_VAT_PAYABLE_ACCOUNT_NUMBER = '2939';
 // company's trade payables account.
 export const DEFAULT_TRADE_PAYABLES_ACCOUNT_NUMBER = '2700';
 
+// The account of the chart below that sent sales invoices debit their gross
+// total to (see lib/salesInvoice.ts). Seeding sets it as the company's trade
+// receivables account.
+export const DEFAULT_TRADE_RECEIVABLES_ACCOUNT_NUMBER = '1700';
+
 export const DEFAULT_CHART_OF_ACCOUNTS: SeedGroup[] = [
   // --- Vastaavaa: A Pysyvät vastaavat ---
   // One group per item of the statutory layout (PMA 1753/2015, Annex V) here

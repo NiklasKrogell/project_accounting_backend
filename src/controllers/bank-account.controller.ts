@@ -2,13 +2,16 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { Account, BankAccount } from '../generated/prisma/client';
 import { bankAccountService } from '../services/bank-account.service';
-import { ibanSchema, idParamsSchema } from '../lib/apiSchemas';
+import { bicSchema, ibanSchema, idParamsSchema, optionalSchema } from '../lib/apiSchemas';
 
 // Create and update share the schema. `isActive` takes a bank account out of
-// use or back into it on update; a new bank account is always in use.
+// use or back into it on update; a new bank account is always in use. `bic`
+// (copied onto the sales invoices paid to the account) is left as it is when
+// omitted from an update, and null or blank clears it.
 const bankAccountBodySchema = z.object({
   name: z.string().trim().min(1).max(100),
   iban: ibanSchema,
+  bic: optionalSchema(bicSchema).optional(),
   accountId: z.string().uuid(),
   isActive: z.boolean().optional(),
 });
@@ -18,6 +21,7 @@ function serializeBankAccount(bankAccount: BankAccount & { account?: Account }) 
     id: bankAccount.id,
     name: bankAccount.name,
     iban: bankAccount.iban,
+    bic: bankAccount.bic,
     accountId: bankAccount.accountId,
     isActive: bankAccount.isActive,
     ...(bankAccount.account
@@ -37,8 +41,13 @@ export const bankAccountController = {
 
   async create(req: Request, res: Response) {
     const companyId = req.auth!.membership!.companyId;
-    const { name, iban, accountId } = bankAccountBodySchema.parse(req.body);
-    const bankAccount = await bankAccountService.create(companyId, { name, iban, accountId });
+    const { name, iban, bic, accountId } = bankAccountBodySchema.parse(req.body);
+    const bankAccount = await bankAccountService.create(companyId, {
+      name,
+      iban,
+      bic: bic ?? null,
+      accountId,
+    });
     res.status(201).json({ data: serializeBankAccount(bankAccount) });
   },
 

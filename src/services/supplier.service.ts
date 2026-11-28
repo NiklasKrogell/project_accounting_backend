@@ -25,9 +25,15 @@ export interface SupplierInput {
 }
 
 export interface ListSuppliersFilter {
-  // Part of the name or the business ID, in any case.
+  // Part of the name, business ID, VAT number, email, phone or city, in any
+  // case.
   search?: string | undefined;
+  // Without take, the whole list (the UI's supplier picker wants it all).
+  take?: number | undefined;
+  skip?: number | undefined;
 }
+
+const SEARCHED_FIELDS = ['name', 'businessId', 'vatNumber', 'email', 'phone', 'city'] as const;
 
 const withDefaultAccount = {
   defaultAccount: { select: { id: true, number: true, name: true } },
@@ -41,22 +47,30 @@ export const supplierService = {
   async list(companyId: string, filter: ListSuppliersFilter) {
     const where: Prisma.SupplierWhereInput = { companyId };
     if (filter.search) {
-      where.OR = [
-        { name: { contains: filter.search, mode: 'insensitive' } },
-        { businessId: { contains: filter.search, mode: 'insensitive' } },
-      ];
+      const search = filter.search;
+      where.OR = SEARCHED_FIELDS.map((field) => ({
+        [field]: { contains: search, mode: 'insensitive' },
+      }));
     }
-    return prisma.supplier.findMany({
-      where,
-      orderBy: [{ name: 'asc' }, { id: 'asc' }],
-      include: withDefaultAccount,
-    });
+    const [suppliers, total] = await prisma.$transaction([
+      prisma.supplier.findMany({
+        where,
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        ...(filter.take !== undefined && { take: filter.take }),
+        ...(filter.skip !== undefined && { skip: filter.skip }),
+        include: withDefaultAccount,
+      }),
+      prisma.supplier.count({ where }),
+    ]);
+    return { suppliers, total };
   },
 
+  // With the number of the supplier's invoices: the UI tells from it that the
+  // supplier can't be deleted.
   async getById(companyId: string, id: string) {
     const supplier = await prisma.supplier.findFirst({
       where: { id, companyId },
-      include: withDefaultAccount,
+      include: { ...withDefaultAccount, _count: { select: { invoices: true } } },
     });
     if (!supplier) throw AppError.notFound('Supplier not found');
     return supplier;

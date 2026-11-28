@@ -135,3 +135,25 @@ export async function createCashAndBankAccount(companyId: string, name: string) 
 export async function createSupplier(companyId: string, name = 'Toimittaja Oy') {
   return prisma.supplier.create({ data: { companyId, name } });
 }
+
+// A customer with only a name (and what is given), as the sales invoice tests
+// need one.
+export async function createCustomer(
+  companyId: string,
+  data: { name?: string; country?: string; businessId?: string; vatNumber?: string; paymentTermDays?: number } = {},
+) {
+  return prisma.customer.create({ data: { companyId, name: 'Asiakas Oy', ...data } });
+}
+
+// A bank account in use, on a cash and bank account of its own. IBANs are
+// unique per company, so a company gets one per IBAN.
+export async function createBankAccount(
+  companyId: string,
+  iban = 'FI2112345600000785',
+  bic: string | null = 'NDEAFIHH',
+) {
+  const account = await createCashAndBankAccount(companyId, `Pankkitili ${iban}`);
+  return prisma.bankAccount.create({
+    data: { companyId, name: `Tili ${iban}`, iban, bic, accountId: account.id },
+  });
+}
