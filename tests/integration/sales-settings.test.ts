@@ -3,7 +3,7 @@ import request from 'supertest';
 import { createApp } from '../../src/app';
 import { prisma } from '../../src/lib/prisma';
 import { parseDateOnly } from '../../src/lib/dateOnly';
-import { DEFAULT_SALES_SETTINGS } from '../../src/services/sales-settings.service';
+import { DEFAULT_SALES_SETTINGS } from '../../src/services/sales/sales-settings.service';
 import {
   addMember,
   createAccount,

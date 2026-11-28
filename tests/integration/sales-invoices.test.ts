@@ -4,8 +4,8 @@ import { createApp } from '../../src/app';
 import { prisma } from '../../src/lib/prisma';
 import { parseDateOnly } from '../../src/lib/dateOnly';
 import { finnishReference, isValidPaymentReference } from '../../src/lib/paymentReference';
-import { accountingPeriodService } from '../../src/services/accounting-period.service';
-import { fiscalYearService } from '../../src/services/fiscal-year.service';
+import { accountingPeriodService } from '../../src/services/accounting/accounting-period.service';
+import { fiscalYearService } from '../../src/services/accounting/fiscal-year.service';
 import {
   addMember,
   createAccount,

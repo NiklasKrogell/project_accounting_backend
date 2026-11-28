@@ -4,8 +4,8 @@ import { createApp } from '../../src/app';
 import { prisma } from '../../src/lib/prisma';
 import { parseDateOnly } from '../../src/lib/dateOnly';
 import type { AccountMainClass, IncomeStatementSubItem } from '../../src/generated/prisma/client';
-import { fiscalYearService } from '../../src/services/fiscal-year.service';
-import { journalEntryService } from '../../src/services/journal-entry.service';
+import { fiscalYearService } from '../../src/services/accounting/fiscal-year.service';
+import { journalEntryService } from '../../src/services/accounting/journal-entry.service';
 import { addMember, createCostCenter, createTestContext } from './helpers';
 
 const app = createApp();

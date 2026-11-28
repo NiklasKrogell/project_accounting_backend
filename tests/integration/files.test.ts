@@ -7,9 +7,9 @@ import { parseDateOnly } from '../../src/lib/dateOnly';
 import { MAX_FILE_SIZE_BYTES } from '../../src/lib/fileType';
 import { objectStorage } from '../../src/lib/objectStorage';
 import { companyKeyPrefix, companyObjectKey } from '../../src/lib/storageKey';
-import { fiscalYearService } from '../../src/services/fiscal-year.service';
-import { accountingPeriodService } from '../../src/services/accounting-period.service';
-import { journalEntryService } from '../../src/services/journal-entry.service';
+import { fiscalYearService } from '../../src/services/accounting/fiscal-year.service';
+import { accountingPeriodService } from '../../src/services/accounting/accounting-period.service';
+import { journalEntryService } from '../../src/services/accounting/journal-entry.service';
 import { addMember, createAccount, createTestContext } from './helpers';
 import { deleteObject, listObjectKeys, resetTestBucket } from './testStorage';
 

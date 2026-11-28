@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/app';
 import { prisma } from '../../src/lib/prisma';
-import { authService } from '../../src/services/auth.service';
+import { authService } from '../../src/services/auth/auth.service';
 import { createTestContext } from './helpers';
 
 // The login and change-password endpoints are rate limited per IP (10 per 15

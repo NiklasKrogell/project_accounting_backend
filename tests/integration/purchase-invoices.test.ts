@@ -5,8 +5,8 @@ import { prisma } from '../../src/lib/prisma';
 import { parseDateOnly } from '../../src/lib/dateOnly';
 import { invoiceTotals } from '../../src/lib/purchaseInvoice';
 import { splitVat, type VatBasis } from '../../src/lib/vat';
-import { accountingPeriodService } from '../../src/services/accounting-period.service';
-import { fiscalYearService } from '../../src/services/fiscal-year.service';
+import { accountingPeriodService } from '../../src/services/accounting/accounting-period.service';
+import { fiscalYearService } from '../../src/services/accounting/fiscal-year.service';
 import {
   addMember,
   createAccount,

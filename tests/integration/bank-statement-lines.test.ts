@@ -4,7 +4,7 @@ import request from 'supertest';
 import { createApp } from '../../src/app';
 import { prisma } from '../../src/lib/prisma';
 import { parseDateOnly } from '../../src/lib/dateOnly';
-import { fiscalYearService } from '../../src/services/fiscal-year.service';
+import { fiscalYearService } from '../../src/services/accounting/fiscal-year.service';
 import { addMember, createAccount, createCashAndBankAccount, createTestContext } from './helpers';
 import { resetTestBucket } from './testStorage';
 

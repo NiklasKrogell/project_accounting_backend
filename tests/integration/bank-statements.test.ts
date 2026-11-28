@@ -7,7 +7,7 @@ import { parseDateOnly } from '../../src/lib/dateOnly';
 import { MAX_FILE_SIZE_BYTES } from '../../src/lib/fileType';
 import { objectStorage } from '../../src/lib/objectStorage';
 import { companyKeyPrefix, companyObjectKey } from '../../src/lib/storageKey';
-import { fiscalYearService } from '../../src/services/fiscal-year.service';
+import { fiscalYearService } from '../../src/services/accounting/fiscal-year.service';
 import { addMember, createAccount, createCashAndBankAccount, createTestContext } from './helpers';
 import { listObjectKeys, resetTestBucket } from './testStorage';
 
