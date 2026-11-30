@@ -19,13 +19,20 @@ export interface UploadFileInput {
   // The name the client gave the file; cleaned up here before it is stored.
   originalName: string;
   journalEntryId?: string | undefined;
+  // Set only for a file the server made itself (a financial statement's PDF or
+  // digital statement): its type is then known, not detected. Never taken from
+  // a client.
+  generatedMimeType?: GeneratedMimeType | undefined;
 }
+
+// What the server makes. Uploads are still only STORABLE_MIME_TYPES.
+export type GeneratedMimeType = 'application/pdf' | 'application/xhtml+xml' | 'application/zip';
 
 export interface ListFilesFilter {
   // The files of one journal entry, or (unlinked) those of none; all the
-  // company's files when both are left out. A bank statement's PDF and a
-  // purchase invoice's files are not waiting for an entry, so they are not
-  // among the unlinked ones.
+  // company's files when both are left out. A bank statement's PDF, a
+  // purchase invoice's files and a financial statement's files are not
+  // waiting for an entry, so they are not among the unlinked ones.
   journalEntryId?: string | undefined;
   unlinked?: boolean | undefined;
   take: number;
@@ -71,6 +78,21 @@ async function assertNotBankStatementFile(
   if (statement) throw AppError.conflict('File is the PDF of a bank statement');
 }
 
+// A file the server made for a financial statement (its PDF, its digital
+// statement) is the statement's: it is not deleted from under it, nor made the
+// document of a voucher. It goes away only when the statement is returned to a
+// draft.
+async function assertNotFinancialStatementFile(
+  tx: Prisma.TransactionClient,
+  fileId: string,
+): Promise<void> {
+  const statement = await tx.financialStatement.findFirst({
+    where: { OR: [{ pdfFileId: fileId }, { ixbrlFileId: fileId }] },
+    select: { id: true },
+  });
+  if (statement) throw AppError.conflict('File belongs to a financial statement');
+}
+
 // A file of a purchase invoice is the invoice's: it becomes a document of the
 // invoice's voucher when the invoice is approved, and is never linked to one
 // by hand.
@@ -105,6 +127,21 @@ export async function storeFile<T>(
   return storeFiles(companyId, userId, [input], (tx, files) => writeRows(tx, files[0]!));
 }
 
+// Stores a file the server made, as storeFile does an upload.
+export async function storeGeneratedFile<T>(
+  companyId: string,
+  userId: string,
+  file: { content: Buffer; name: string; mimeType: GeneratedMimeType },
+  writeRows: (tx: Prisma.TransactionClient, file: StoredFile) => Promise<T>,
+): Promise<T> {
+  return storeFile(
+    companyId,
+    userId,
+    { content: file.content, originalName: file.name, generatedMimeType: file.mimeType },
+    writeRows,
+  );
+}
+
 // Stores files and records them, together with whatever rows `writeRows` adds
 // for them (a journal entry, for its documents): all of them or none. Every
 // file is checked before anything is stored. The objects are stored first and
@@ -121,7 +158,7 @@ export async function storeFiles<T>(
 ): Promise<T> {
   const checked = inputs.map((input) => {
     if (input.content.length === 0) throw AppError.badRequest('File is empty');
-    const mimeType = detectMimeType(input.content);
+    const mimeType = input.generatedMimeType ?? detectMimeType(input.content);
     if (!mimeType) {
       throw new AppError(415, 'Unsupported file type: a file must be a PDF or a JPEG, PNG or WebP image');
     }
@@ -179,6 +216,8 @@ export const storedFileService = {
       where.journalEntryId = null;
       where.bankStatement = null;
       where.purchaseInvoiceId = null;
+      where.financialStatementPdf = null;
+      where.financialStatementIxbrl = null;
     }
 
     const [files, total] = await prisma.$transaction([
@@ -218,6 +257,7 @@ export const storedFileService = {
       const file = await findCompanyFile(tx, companyId, id);
       if (file.journalEntryId === journalEntryId) return file;
       await assertNotBankStatementFile(tx, file.id);
+      await assertNotFinancialStatementFile(tx, file.id);
       assertNotPurchaseInvoiceFile(file);
       if (file.journalEntryId) {
         await assertEntryFilesChangeable(tx, companyId, file.journalEntryId);
@@ -237,6 +277,7 @@ export const storedFileService = {
     await prisma.$transaction(async (tx) => {
       const file = await findCompanyFile(tx, companyId, id);
       await assertNotBankStatementFile(tx, file.id);
+      await assertNotFinancialStatementFile(tx, file.id);
       await assertPurchaseInvoiceFileRemovable(tx, file);
       if (file.journalEntryId) {
         await assertEntryFilesChangeable(tx, companyId, file.journalEntryId);

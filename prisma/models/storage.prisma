@@ -36,6 +36,11 @@ model StoredFile {
   // invoice leaves the file with the company, unlinked.
   purchaseInvoiceId String?
   purchaseInvoice   PurchaseInvoice? @relation(fields: [purchaseInvoiceId], references: [id], onDelete: SetNull)
+  // Set when the server generated the file as the PDF or the digital (iXBRL)
+  // version of a financial statement. Such a file belongs to the statement:
+  // it is not deleted or linked to a voucher through /api/files.
+  financialStatementPdf   FinancialStatement? @relation("FinancialStatementPdf")
+  financialStatementIxbrl FinancialStatement? @relation("FinancialStatementIxbrl")
 
   createdAt DateTime @default(now())
 

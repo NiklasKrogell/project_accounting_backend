@@ -35,6 +35,8 @@ model User {
   salesInvoicesCreated     SalesInvoice[]    @relation("SalesInvoicesCreated")
   salesInvoicesIssued      SalesInvoice[]    @relation("SalesInvoicesIssued")
   salesInvoicesPaid        SalesInvoice[]    @relation("SalesInvoicesPaid")
+  // The financial statements this user finalized.
+  financialStatementsFinalized FinancialStatement[] @relation("FinancialStatementsFinalized")
 }
 
 // Personal preferences. Keyed by the user alone, so they follow the user into

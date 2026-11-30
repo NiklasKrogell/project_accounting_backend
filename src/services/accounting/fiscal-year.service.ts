@@ -98,7 +98,8 @@ export const fiscalYearService = {
   },
 
   // Reopening a fiscal year does NOT reopen its periods; they are reopened
-  // individually afterwards.
+  // individually afterwards. Refused while the year's financial statements are
+  // final.
   async reopen(companyId: string, fiscalYearId: string) {
     return prisma.$transaction(async (tx) => {
       await acquireFiscalWriteLock(tx, companyId);
@@ -108,6 +109,18 @@ export const fiscalYearService = {
       if (!fiscalYear) throw AppError.notFound('Fiscal year not found');
       if (fiscalYear.status === 'OPEN') {
         throw AppError.conflict('Fiscal year is already open');
+      }
+      // Its final financial statements were made from the year as it is;
+      // they must be returned to a draft before it can change. Finalizing
+      // takes the same lock, so the two can't cross.
+      const statement = await tx.financialStatement.findUnique({
+        where: { fiscalYearId: fiscalYear.id },
+        select: { status: true },
+      });
+      if (statement?.status === 'FINAL') {
+        throw AppError.conflict(
+          'The fiscal year has final financial statements; return them to a draft first',
+        );
       }
       return tx.fiscalYear.update({
         where: { id: fiscalYear.id },

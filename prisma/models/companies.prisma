@@ -9,6 +9,11 @@ model Company {
   billingCity        String
   billingPostalCode  String
   billingCountry     String
+  // Legal form (yhtiömuoto) and domicile (kotipaikka): needed on the financial
+  // statements, which are refused while either is missing. Null until a
+  // company administrator sets them.
+  legalForm          CompanyLegalForm?
+  domicile           String?
   subscriptionStatus SubscriptionStatus @default(PENDING_PAYMENT)
   subscriptionEndsAt DateTime? // manual activation sets this; Stripe will manage it later
   createdAt          DateTime           @default(now())
@@ -35,6 +40,17 @@ model Company {
   salesInvoices        SalesInvoice[]
   salesInvoiceLines    SalesInvoiceLine[]
   salesSettings        SalesSettings?
+  financialStatements  FinancialStatement[]
+}
+
+// Yhtiömuoto. Financial statements are prepared for OY only so far.
+enum CompanyLegalForm {
+  OY // osakeyhtiö
+  OSK // osuuskunta
+  TMI // toiminimi (yksityinen elinkeinonharjoittaja)
+  KY // kommandiittiyhtiö
+  AY // avoin yhtiö
+  OTHER
 }
 
 // Settings of the company's books. Keyed by the company alone, so they apply to

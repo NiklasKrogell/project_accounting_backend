@@ -38,7 +38,26 @@ describe('company info', () => {
       billingCity: 'Testville',
       billingPostalCode: '00000',
       billingCountry: 'Finland',
+      legalForm: null,
+      domicile: null,
     });
+  });
+
+  it('sets and clears the legal form and the domicile', async () => {
+    const before = (await getInfo()).body.data;
+    const set = await patchInfo({ legalForm: 'OY', domicile: '  Helsinki ' });
+    expect(set.status).toBe(200);
+    expect(set.body.data).toEqual({ ...before, legalForm: 'OY', domicile: 'Helsinki' });
+
+    const cleared = await patchInfo({ legalForm: null, domicile: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.data).toEqual(before);
+  });
+
+  it('rejects an unknown legal form and an empty domicile with 400', async () => {
+    expect((await patchInfo({ legalForm: 'GMBH' })).status).toBe(400);
+    expect((await patchInfo({ domicile: '  ' })).status).toBe(400);
+    expect((await patchInfo({ domicile: 'x'.repeat(101) })).status).toBe(400);
   });
 
   it('changes only the fields sent, trimmed', async () => {

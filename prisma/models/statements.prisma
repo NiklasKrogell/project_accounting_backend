@@ -1,0 +1,93 @@
+// financial statements (tilinpäätös)
+
+// A draft is prepared on live figures. Finalizing freezes the figures into
+// `document` and stores the PDF (tasekirja); only finalizing back to a draft
+// undoes it.
+enum FinancialStatementStatus {
+  DRAFT
+  FINAL
+}
+
+// Size class of KPL 1:4a-4b §, chosen by the user (the server only suggests
+// one). Decides which notes are required and which reliefs may be used.
+enum CompanySizeClass {
+  MICRO // mikroyritys
+  SMALL // pienyritys
+}
+
+enum SignatoryRole {
+  BOARD_CHAIR // hallituksen puheenjohtaja
+  BOARD_MEMBER // hallituksen jäsen
+  DEPUTY_MEMBER // hallituksen varajäsen
+  CEO // toimitusjohtaja
+}
+
+// The financial statements of one fiscal year (see
+// src/services/statements/financial-statement.service.ts).
+model FinancialStatement {
+  id           String     @id @default(uuid())
+  companyId    String
+  company      Company    @relation(fields: [companyId], references: [id])
+  // One statement per fiscal year. Cascade: a fiscal year can be deleted only
+  // while open and empty, and a statement can't be final while its year is
+  // open, so only drafts are ever deleted with their year.
+  fiscalYearId String     @unique
+  fiscalYear   FiscalYear @relation(fields: [fiscalYearId], references: [id], onDelete: Cascade)
+  status       FinancialStatementStatus @default(DRAFT)
+
+  // Presentation.
+  sizeClass            CompanySizeClass @default(MICRO)
+  abridgedBalanceSheet Boolean          @default(false) // lyhennetty tase
+  grossResult          Boolean          @default(false) // bruttotulos
+  // The company's first fiscal year: the statement has no comparison figures.
+  firstFiscalYear      Boolean          @default(false)
+
+  // The notes (liitetiedot), keyed by the note keys of
+  // src/lib/statements/notesCatalog.ts and validated against it.
+  notes        Json      @default("{}")
+  signingPlace String?
+  signingDate  DateTime? @db.Date
+  // Tilintarkastus: the auditor's note (tilinpäätösmerkintä) and report.
+  audited       Boolean @default(false)
+  auditorNote   String?
+  auditorReport String?
+
+  // The frozen statement (a StatementDocument, src/lib/statements/) while
+  // FINAL; null on a draft, which is built from the ledger on every read.
+  document        Json?
+  documentVersion Int?
+  finalizedAt     DateTime?
+  finalizedById   String?
+  finalizedBy     User?     @relation("FinancialStatementsFinalized", fields: [finalizedById], references: [id])
+
+  // Vahvistaminen: when the general meeting confirmed the statement and what it
+  // decided about the profit. Needed for the digital statement.
+  confirmedOn    DateTime? @db.Date
+  profitDecision String?
+
+  // The generated files. Restrict: they are deleted only through the
+  // statement (finalizing back to a draft).
+  pdfFileId   String?     @unique
+  pdfFile     StoredFile? @relation("FinancialStatementPdf", fields: [pdfFileId], references: [id], onDelete: Restrict)
+  ixbrlFileId String?     @unique
+  ixbrlFile   StoredFile? @relation("FinancialStatementIxbrl", fields: [ixbrlFileId], references: [id], onDelete: Restrict)
+
+  signatories FinancialStatementSignatory[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId])
+}
+
+// Who signs the statement (päiväys ja allekirjoitukset), in the order shown.
+model FinancialStatementSignatory {
+  id          String             @id @default(uuid())
+  statementId String
+  statement   FinancialStatement @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  position    Int
+  name        String
+  role        SignatoryRole
+
+  @@unique([statementId, position])
+}

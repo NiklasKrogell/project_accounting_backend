@@ -35,6 +35,8 @@ model FiscalYear {
   granularity PeriodGranularity
   closedAt    DateTime?
   periods     AccountingPeriod[]
+  // Tilikauden tilinpäätös, jos sellainen on aloitettu.
+  financialStatement FinancialStatement?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

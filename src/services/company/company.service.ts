@@ -1,5 +1,6 @@
 import { prisma } from '../../lib/prisma';
 import { AppError } from '../../lib/AppError';
+import type { CompanyLegalForm } from '../../generated/prisma/client';
 
 export interface CreateCompanyInput {
   name: string;
@@ -12,7 +13,8 @@ export interface CreateCompanyInput {
 }
 
 // The details of a company its administrators maintain in the company
-// settings. The business ID is part of them but can't be changed.
+// settings. The business ID is part of them but can't be changed. The legal
+// form and domicile are null until set; the financial statements need them.
 export interface CompanyInfo {
   name: string;
   businessId: string;
@@ -21,6 +23,8 @@ export interface CompanyInfo {
   billingCity: string;
   billingPostalCode: string;
   billingCountry: string;
+  legalForm: CompanyLegalForm | null;
+  domicile: string | null;
 }
 
 export type CompanyInfoPatch = {
@@ -35,6 +39,8 @@ const COMPANY_INFO_SELECT = {
   billingCity: true,
   billingPostalCode: true,
   billingCountry: true,
+  legalForm: true,
+  domicile: true,
 } as const;
 
 export const companyService = {
@@ -97,6 +103,8 @@ export const companyService = {
       ...(patch.billingCity !== undefined && { billingCity: patch.billingCity }),
       ...(patch.billingPostalCode !== undefined && { billingPostalCode: patch.billingPostalCode }),
       ...(patch.billingCountry !== undefined && { billingCountry: patch.billingCountry }),
+      ...(patch.legalForm !== undefined && { legalForm: patch.legalForm }),
+      ...(patch.domicile !== undefined && { domicile: patch.domicile }),
     };
     return prisma.company.update({
       where: { id: companyId },
